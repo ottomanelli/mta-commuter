@@ -7,6 +7,9 @@ Unified CLI for LIRR, Metro-North, and NYC Subway trip planning.
 Usage:
     mta.py lirr "Penn Station" "New Hyde Park" --time 17:00
     mta.py mnr "Grand Central" "White Plains" --time 17:00
+    mta.py subway "34 St-Penn Station" --lines A,C,E
+    mta.py subway-to --from 40.7411,-73.9897
+    mta.py subway-to "Atlantic Terminal" --from work
     mta.py trip --near-origin work --near-dest home --time 17:00
     mta.py stations nearby --near home
     mta.py alerts
@@ -188,6 +191,93 @@ def _handle_system_lookup(system_key, argv):
         dur = f"{t['duration']}min"
         print(f"{t['depart_str']:<10} {t['arrive_str']:<10} {dur:<10} "
               f"{t['route']:<25} {t['headsign']}")
+
+
+def _handle_subway(argv):
+    """Handle: mta.py subway "station" [--lines A,C,E] [options]"""
+    import subway_live
+
+    parser = argparse.ArgumentParser(
+        prog="mta.py subway",
+        description="Live subway arrivals at a station."
+    )
+    parser.add_argument("station", help="Station name, or part of it")
+    parser.add_argument("--lines", "-l", help="Only these lines, comma-separated (A,C,E)")
+    parser.add_argument("--count", "-n", type=int, default=8, help="Number of trains")
+    parser.add_argument("--within", "-w", type=int, default=30, help="Only trains due within this many minutes")
+    parser.add_argument("--json", action="store_true", help="Output as JSON")
+    args = parser.parse_args(argv)
+
+    lines = [line.strip() for line in args.lines.split(",") if line.strip()] if args.lines else None
+    found = subway_live.station_arrivals(args.station, _get_system("subway"), lines=lines,
+                                         count=args.count, within_min=args.within)
+    if found["station"] is None:
+        print(f"No subway station matches '{args.station}'.", file=sys.stderr)
+        sys.exit(1)
+    if args.json:
+        print(json.dumps(found, indent=2))
+        return
+    subway_live.print_problems(found["problems"])
+    print(f"{found['station']}: next trains")
+    if not found["arrivals"]:
+        print(f"  none due in the next {args.within} min")
+    for arrival in found["arrivals"]:
+        due = "now" if arrival["minutes"] == 0 else f"{arrival['minutes']} min"
+        clock = datetime.fromtimestamp(arrival["time"]).strftime("%-I:%M %p")
+        print(f"  {arrival['line']:<3} to {arrival['to']:<32} {due:>7}  ({clock})")
+
+
+def _handle_subway_to(argv):
+    """Handle: mta.py subway-to ["rail station"] --from <place or lat,lon> [options]"""
+    import subway_way
+    from locations import resolve_location
+
+    parser = argparse.ArgumentParser(
+        prog="mta.py subway-to",
+        description="The subway from where you are to a rail station. Without a station, "
+                    "the settings choose it (data/subway_settings.json)."
+    )
+    parser.add_argument("station", nargs="?", help="Rail station to head for (Penn Station, Atlantic Terminal, ...)")
+    parser.add_argument("--from", dest="origin", required=True, help="Saved location name or lat,lon")
+    parser.add_argument("--entered", help="The rail station you came into the city at today")
+    parser.add_argument("--station-choice", choices=subway_way.STATION_CHOICES,
+                        help="How the station is chosen when none is named")
+    parser.add_argument("--preferred-station", help="The station 'preferred' means")
+    parser.add_argument("--max-walk", type=float, dest="max_walk_miles", help="Longest walk to the subway, miles")
+    parser.add_argument("--order", choices=subway_way.ORDERS, help="Which way comes first")
+    parser.add_argument("--within", type=int, dest="within_min", help="Only trains leaving within this many minutes")
+    parser.add_argument("--count", "-n", type=int, default=5, help="Number of ways")
+    parser.add_argument("--json", action="store_true", help="Output as JSON")
+    args = parser.parse_args(argv)
+
+    overrides = {name: getattr(args, name) for name in
+                 ("station_choice", "preferred_station", "max_walk_miles", "order", "within_min")}
+    try:
+        lat, lon, _ = resolve_location(args.origin)
+        found = subway_way.to_station(lat, lon, _get_system("subway"), asked=args.station,
+                                      entered=args.entered, overrides=overrides, count=args.count)
+    except ValueError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
+    if args.json:
+        print(json.dumps(found, indent=2))
+        return
+    import subway_live
+    subway_live.print_problems(found["problems"])
+    clock = lambda when: datetime.fromtimestamp(when).strftime("%-I:%M %p")
+    print(f"To {' or '.join(found['stations'])} ({found['reason']})")
+    settings = found["settings"]
+    for station, minutes in found["on_foot"].items():
+        if station in found["near"]:
+            print(f"  {station} is about {minutes} min on foot: no subway needed")
+        elif minutes <= settings["within_min"]:
+            print(f"  on foot to {station}: about {minutes} min")
+    if not found["ways"] and not found["near"]:
+        print(f"  no single train from within {settings['max_walk_miles']} mi gets there in the next "
+              f"{settings['within_min']} min (ways that change trains are not built)")
+    for way in found["ways"]:
+        print(f"  {way['line']:<3} toward {way['toward']}, from {way['board']}: walk {way['walk_min']} min, "
+              f"leaves {clock(way['leaves'])}, at {way['station']} {clock(way['at_station'])}")
 
 
 def _handle_trip(argv):
@@ -375,6 +465,8 @@ def main():
         print("Commands:")
         print("  lirr <origin> <dest>     LIRR schedule lookup")
         print("  mnr <origin> <dest>      Metro-North schedule lookup")
+        print("  subway <station>         Live subway arrivals at a station")
+        print("  subway-to --from X       The subway from a position to a rail station")
         print("  trip --near-origin X     Multi-leg trip planner")
         print("  stations nearby --near X Find nearby stations (all systems)")
         print("  alerts                   Service alerts (all systems)")
@@ -384,6 +476,10 @@ def main():
 
     if cmd in ("lirr", "mnr"):
         _handle_system_lookup(cmd, sys.argv[2:])
+    elif cmd == "subway":
+        _handle_subway(sys.argv[2:])
+    elif cmd == "subway-to":
+        _handle_subway_to(sys.argv[2:])
     elif cmd == "trip":
         _handle_trip(sys.argv[2:])
     elif cmd == "stations":
@@ -395,7 +491,7 @@ def main():
         _handle_alerts(sys.argv[2:])
     else:
         print(f"Unknown command: {cmd}")
-        print("Available: lirr, mnr, trip, stations, alerts")
+        print("Available: lirr, mnr, subway, subway-to, trip, stations, alerts")
         sys.exit(1)
 
 

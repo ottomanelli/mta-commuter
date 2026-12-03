@@ -42,6 +42,42 @@ python3 scripts/mta.py mnr "<origin>" "<destination>" --date YYYY-MM-DD --time H
 - Add `--json` for machine-readable output, `--count N` to change result count (default 5).
 - Real-time delay data is automatically included for today's lookups. Use `--no-live` to show schedule only.
 
+### Live subway arrivals at a station
+
+```bash
+python3 scripts/mta.py subway "<station>"                  # every line there
+python3 scripts/mta.py subway "34 St-Penn Station" --lines A,C,E
+```
+- The next trains from the MTA's live subway feeds: line, where the train ends (which says which way it runs), minutes away and the clock time.
+- Station names are fuzzy-matched. Where several stations share a name (34 St-Penn Station is one on the A/C/E and one on the 1/2/3), all are looked at together.
+- `--count N` (default 8), `--within MIN` (default 30), `--json`.
+- If a line's feed cannot be read or has stopped updating, that is said (a `Warning:` line, or `problems` in the JSON) and its trains are missing from the list. Say so; do not guess times for it.
+
+### The subway from where you are to a rail station
+
+```bash
+python3 scripts/mta.py subway-to --from 40.7411,-73.9897            # the settings choose the station
+python3 scripts/mta.py subway-to "Atlantic Terminal" --from work    # a station named in the request wins
+python3 scripts/mta.py subway-to --from 40.7411,-73.9897 --entered "Atlantic Terminal"
+```
+- For "I'm heading home" or "get me to Penn" in the city. From a position, the live trains that stop at a subway station within walking reach, after you can walk to it, and then at the rail station: the line, where to board, the walk, when it leaves and when you are at the rail station (the walk out of the subway counted).
+- One train only. A way that changes trains is not built; when no single train does it, that is said. Do not make one up.
+- The walk all the way is given too ("on foot to Penn Station: about 17 min"), measured in a straight line and lengthened for streets: an estimate.
+- Settings, in `data/subway_settings.json` (copy `data/subway_settings.json.example`); a flag changes one for a single call:
+
+| Setting | Flag | What it does |
+|---|---|---|
+| `station_choice` | `--station-choice` | `preferred`: always the preferred station. `entered`: the one passed as `--entered` (where the rider came into the city today); without it the preferred station, and the answer says so. `soonest`: whichever of `city_stations` is reached first |
+| `preferred_station` | `--preferred-station` | The station `preferred` means |
+| `city_stations` | | The stations `soonest` chooses among |
+| `max_walk_miles` | `--max-walk` | The longest walk to a subway station, straight line |
+| `order` | `--order` | `soonest` at the rail station first, or `least_walk` |
+| `within_min` | `--within` | Only trains leaving within this many minutes |
+| `walk_mph`, `walk_detour`, `platform_min` | | Walking speed, how much longer streets are than a straight line, minutes from street to platform |
+
+- An unknown setting or choice is refused with an error, not ignored.
+- `--count N` (default 5), `--json`. Feeds that fail are reported as with `subway`.
+
 ### Multi-leg trip planning
 
 Plan trips across LIRR, Metro-North, and Subway connections. Uses `data/locations.json` for saved locations.
@@ -188,7 +224,7 @@ openclaw cron add --every 20s \
 **Note:** `check_track.py` and `watch_train.py` query undocumented endpoints used by the mylirr.org and mymnr.org web apps (`backend-unified.mylirr.org` / `backend-unified.mymnr.org`). These are not official public APIs and may change or become unavailable without notice. The rest of the skill uses the official MTA GTFS feeds and is not affected.
 
 ### Limitations
-1. **No subway real-time arrivals** -- subway frequency is estimated from schedule headways ("every ~8 min"), not live countdown data.
+1. **Subway legs inside a trip are still estimates** -- `trip` gives a subway leg's frequency from schedule headways ("every ~8 min"). Live arrivals are per station (`subway`).
 2. **No fares** -- cannot look up ticket prices.
 3. **No bus** -- NJ Transit, MTA bus, and PATH are not included.
 

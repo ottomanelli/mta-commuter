@@ -1,6 +1,7 @@
 # Runtime data (GTFS cache, saved locations)
 data/*
 !data/locations.json.example
+!data/subway_settings.json.example
 
 # Python
 __pycache__/

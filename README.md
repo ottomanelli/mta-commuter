@@ -248,6 +248,8 @@ skills/mta/
 │   ├── mta.py            # Unified CLI entry point
 │   ├── gtfs.py           # Generic GTFS loader with caching
 │   ├── subway.py         # Subway station/line/headway layer
+│   ├── subway_live.py    # Live subway arrivals from the MTA's realtime feeds
+│   ├── subway_way.py     # The subway from a position to a rail station, with its settings
 │   ├── trip.py           # Multi-leg trip planner
 │   ├── geo.py            # Haversine + nearby-station search
 │   ├── locations.py      # Saved locations loader
@@ -277,6 +279,6 @@ MIT-0 (MIT No Attribution). See `LICENSE`.
 
 ## Limitations
 
-- No subway real-time arrivals (frequency is estimated from schedule headways)
+- Subway legs inside a planned trip are estimated from schedule headways; live subway arrivals are per station (`mta.py subway "<station>"`), and `mta.py subway-to` finds one live train from a position to a rail station (no changes of train)
 - No fare information
 - No bus, NJ Transit, or PATH coverage
