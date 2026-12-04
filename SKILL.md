@@ -59,9 +59,11 @@ python3 scripts/mta.py subway "34 St-Penn Station" --lines A,C,E
 python3 scripts/mta.py subway-to --from 40.7411,-73.9897            # the settings choose the station
 python3 scripts/mta.py subway-to "Atlantic Terminal" --from work    # a station named in the request wins
 python3 scripts/mta.py subway-to --from 40.7411,-73.9897 --entered "Atlantic Terminal"
+python3 scripts/mta.py subway-to --from work --home "New Hyde Park" --order rail_train   # by the train home each way makes
 ```
-- For "I'm heading home" or "get me to Penn" in the city. From a position, the live trains that stop at a subway station within walking reach, after you can walk to it, and then at the rail station: the line, where to board, the walk, when it leaves and when you are at the rail station (the walk out of the subway counted).
-- One train only. A way that changes trains is not built; when no single train does it, that is said. Do not make one up.
+- For "I'm heading home" or "get me to Penn" in the city. From a position, the live trains that stop at a subway station within walking reach of the rider, after they can walk to it, and then at a subway station within walking reach of the rail station: the line, where to board, the walk, when it leaves, where to get off, the walk from there, and when they are at the rail station.
+- Both ends are found by distance, not from a list: a train that stops a few streets from the rail station counts (the F or M to 34 St-Herald Sq for Penn Station), and how far is a setting. Any LIRR or Metro-North station can be named.
+- A way is one train, or two with one change. Where trains can be changed and how long a change takes come from the MTA's timetable, not a list kept here. A way with a change is only offered when a rule in the settings says so, and it says which ("less walking", "makes an earlier train", "no single train does it"). When nothing does it, that is said. Do not make a way up.
 - The walk all the way is given too ("on foot to Penn Station: about 17 min"), measured in a straight line and lengthened for streets: an estimate.
 - Settings, in `data/subway_settings.json` (copy `data/subway_settings.json.example`); a flag changes one for a single call:
 
@@ -71,7 +73,16 @@ python3 scripts/mta.py subway-to --from 40.7411,-73.9897 --entered "Atlantic Ter
 | `preferred_station` | `--preferred-station` | The station `preferred` means |
 | `city_stations` | | The stations `soonest` chooses among |
 | `max_walk_miles` | `--max-walk` | The longest walk to a subway station, straight line |
-| `order` | `--order` | `soonest` at the rail station first, or `least_walk` |
+| `max_walk_out_miles` | `--max-walk-out` | The longest walk from the subway to the rail station, straight line |
+| `order` | `--order` | `soonest` at the rail station first; `least_walk`; or `rail_train`: the earliest rail train home first, and among the ways that make the same train the least walking (both walks counted). `rail_train` needs `home_station` |
+| `home_station` | `--home` | The rail station ridden home to. With it, each way names the rail train it makes, the minutes to spare at the station and when it gets there |
+| `max_changes` | `--max-changes` | `1`: ways with one change may be offered, by the three rules below. `0`: one train only |
+| `change_if_walk_over_min` | | Offer a change when every single train needs more walking than this many minutes (both walks counted) and the change needs less, by more than `same_walk_min`. `null`: never for this |
+| `change_for_earlier_rail` | | Offer a change when it makes an earlier rail train than any single train. Needs `home_station` |
+| `change_if_no_single_train` | | Offer changes when no single train does it |
+| `change_spare_min` | | Minutes added to the least time the timetable gives for a change |
+| `same_walk_min` | | Walks within this many minutes of the least are counted as the same; among them the way at the rail station first comes first |
+| `rail_spare_min` | | Minutes needed at the rail station before a train can be made |
 | `within_min` | `--within` | Only trains leaving within this many minutes |
 | `walk_mph`, `walk_detour`, `platform_min` | | Walking speed, how much longer streets are than a straight line, minutes from street to platform |
 

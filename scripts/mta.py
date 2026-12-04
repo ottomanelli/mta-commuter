@@ -227,6 +227,44 @@ def _handle_subway(argv):
         print(f"  {arrival['line']:<3} to {arrival['to']:<32} {due:>7}  ({clock})")
 
 
+def _rail_station(name):
+    """A rail station by name -> (its full name, lat, lon), or None. LIRR first, then Metro-North."""
+    for key in ("lirr", "mnr"):
+        system = _get_system(key)
+        system.ensure_cache()
+        stops = system.load_stops()
+        matches = fuzzy_match_station(name, stops)
+        if matches:
+            stop = stops[matches[0][0]]
+            return stop["stop_name"], float(stop["stop_lat"]), float(stop["stop_lon"])
+    return None
+
+
+def _rail_trains(station, home, after, count=12):
+    """Rail trains from `station` to `home` leaving after a unix time, soonest first.
+
+    Today's timetable with live delays, from the railroad that has both stations.
+    """
+    from datetime import timedelta
+    from gtfs import MTA_TZ
+    start = datetime.fromtimestamp(after, tz=MTA_TZ)
+    midnight = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    for key in ("lirr", "mnr"):
+        system = _get_system(key)
+        system.ensure_cache()
+        stops = system.load_stops()
+        origin, dest = fuzzy_match_station(station, stops), fuzzy_match_station(home, stops)
+        if not origin or not dest:
+            continue
+        trains = system.find_trains(origin[0][0], dest[0][0], start.strftime("%Y-%m-%d"),
+                                    start.strftime("%H:%M"), count, system.fetch_realtime())
+        return [{"leaves": (midnight + timedelta(minutes=train["depart"])).timestamp(),
+                 "arrives": (midnight + timedelta(minutes=train["arrive"])).timestamp(),
+                 "to": train["destination"], "branch": train["route"], "toward": train["headsign"],
+                 "delay_min": train["delay_min"], "status": train["status"]} for train in trains]
+    raise ValueError(f"no railroad has both '{station}' and '{home}'")
+
+
 def _handle_subway_to(argv):
     """Handle: mta.py subway-to ["rail station"] --from <place or lat,lon> [options]"""
     import subway_way
@@ -244,18 +282,25 @@ def _handle_subway_to(argv):
                         help="How the station is chosen when none is named")
     parser.add_argument("--preferred-station", help="The station 'preferred' means")
     parser.add_argument("--max-walk", type=float, dest="max_walk_miles", help="Longest walk to the subway, miles")
+    parser.add_argument("--max-walk-out", type=float, dest="max_walk_out_miles",
+                        help="Longest walk from the subway to the rail station, miles")
     parser.add_argument("--order", choices=subway_way.ORDERS, help="Which way comes first")
+    parser.add_argument("--max-changes", type=int, dest="max_changes", choices=(0, 1),
+                        help="The most changes of train in one way")
+    parser.add_argument("--home", dest="home_station",
+                        help="The rail station you ride home to: each way then names the train it makes")
     parser.add_argument("--within", type=int, dest="within_min", help="Only trains leaving within this many minutes")
     parser.add_argument("--count", "-n", type=int, default=5, help="Number of ways")
     parser.add_argument("--json", action="store_true", help="Output as JSON")
     args = parser.parse_args(argv)
 
     overrides = {name: getattr(args, name) for name in
-                 ("station_choice", "preferred_station", "max_walk_miles", "order", "within_min")}
+                 ("station_choice", "preferred_station", "max_walk_miles", "max_walk_out_miles", "order", "within_min", "home_station", "max_changes")}
     try:
         lat, lon, _ = resolve_location(args.origin)
-        found = subway_way.to_station(lat, lon, _get_system("subway"), asked=args.station,
-                                      entered=args.entered, overrides=overrides, count=args.count)
+        found = subway_way.to_station(lat, lon, _get_system("subway"), _rail_station, asked=args.station,
+                                      entered=args.entered, overrides=overrides, count=args.count,
+                                      rail_trains=_rail_trains)
     except ValueError as error:
         print(f"Error: {error}", file=sys.stderr)
         sys.exit(1)
@@ -273,11 +318,24 @@ def _handle_subway_to(argv):
         elif minutes <= settings["within_min"]:
             print(f"  on foot to {station}: about {minutes} min")
     if not found["ways"] and not found["near"]:
-        print(f"  no single train from within {settings['max_walk_miles']} mi gets there in the next "
-              f"{settings['within_min']} min (ways that change trains are not built)")
+        print(f"  no train from within {settings['max_walk_miles']} mi of you to within "
+              f"{settings['max_walk_out_miles']} mi of the station in the next {settings['within_min']} min, "
+              f"with {'one change at most' if settings['max_changes'] else 'no change of train'}")
     for way in found["ways"]:
+        change = way.get("change")
+        middle = "" if not change else (
+            f"change at {change['at']} {clock(change['arrives'])} to the {change['line']} toward {change['toward']}"
+            + ("" if change["to"] == change["at"] else f" at {change['to']}")
+            + f", leaves {clock(change['leaves'])} ({way['why']}), ")
         print(f"  {way['line']:<3} toward {way['toward']}, from {way['board']}: walk {way['walk_min']} min, "
-              f"leaves {clock(way['leaves'])}, at {way['station']} {clock(way['at_station'])}")
+              f"leaves {clock(way['leaves'])}, {middle}off at {way['off']} {clock(way['arrives'])}, "
+              f"walk {way['walk_out_min']} min, at {way['station']} {clock(way['at_station'])}")
+        if way.get("rail"):
+            train = way["rail"]
+            print(f"      makes the {clock(train['leaves'])} to {train['to']}, {train['spare_min']} min to spare, "
+                  f"there {clock(train['arrives'])}")
+        elif "rail" in way:
+            print(f"      no train to {settings['home_station']} found after it")
 
 
 def _handle_trip(argv):

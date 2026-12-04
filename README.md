@@ -279,6 +279,6 @@ MIT-0 (MIT No Attribution). See `LICENSE`.
 
 ## Limitations
 
-- Subway legs inside a planned trip are estimated from schedule headways; live subway arrivals are per station (`mta.py subway "<station>"`), and `mta.py subway-to` finds one live train from a position to a rail station (no changes of train)
+- Subway legs inside a planned trip are estimated from schedule headways; live subway arrivals are per station (`mta.py subway "<station>"`), and `mta.py subway-to` finds live trains from a position to a rail station, one train or two with one change, both ends found by walking distance.
 - No fare information
 - No bus, NJ Transit, or PATH coverage

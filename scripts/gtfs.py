@@ -185,6 +185,18 @@ class GtfsSystem:
         rows = self._read_file("routes.txt")
         return {r["route_id"]: r for r in rows}
 
+    def load_transfers(self):
+        """Where trains can be changed, from transfers.txt.
+
+        Returns {station id: [(station id to change to, least seconds the change takes), ...]}.
+        A station listed with itself is a change between trains at that one station.
+        """
+        changes = {}
+        for row in self._read_file("transfers.txt"):
+            seconds = int(row.get("min_transfer_time") or 0)
+            changes.setdefault(row["from_stop_id"], []).append((row["to_stop_id"], seconds))
+        return changes
+
     def load_trips(self):
         """Load trip data. Returns dict keyed by trip_id."""
         rows = self._read_file("trips.txt")
