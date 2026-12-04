@@ -243,7 +243,9 @@ def _rail_station(name):
 def _rail_trains(station, home, after, count=12):
     """Rail trains from `station` to `home` leaving after a unix time, soonest first.
 
-    Today's timetable with live delays, from the railroad that has both stations.
+    The timetable with live delays, from the railroad that has both stations. A train
+    after midnight belongs to the day before in the timetable (its 12:40 AM is written
+    24:40), so the day before is looked at as well as the day itself.
     """
     from datetime import timedelta
     from gtfs import MTA_TZ
@@ -256,12 +258,17 @@ def _rail_trains(station, home, after, count=12):
         origin, dest = fuzzy_match_station(station, stops), fuzzy_match_station(home, stops)
         if not origin or not dest:
             continue
-        trains = system.find_trains(origin[0][0], dest[0][0], start.strftime("%Y-%m-%d"),
-                                    start.strftime("%H:%M"), count, system.fetch_realtime())
-        return [{"leaves": (midnight + timedelta(minutes=train["depart"])).timestamp(),
-                 "arrives": (midnight + timedelta(minutes=train["arrive"])).timestamp(),
-                 "to": train["destination"], "branch": train["route"], "toward": train["headsign"],
-                 "delay_min": train["delay_min"], "status": train["status"]} for train in trains]
+        realtime, found = system.fetch_realtime(), []
+        for days_back in (1, 0):
+            day = midnight - timedelta(days=days_back)
+            minutes = days_back * 24 * 60 + start.hour * 60 + start.minute
+            for train in system.find_trains(origin[0][0], dest[0][0], day.strftime("%Y-%m-%d"),
+                                            f"{minutes // 60}:{minutes % 60:02d}", count, realtime):
+                found.append({"leaves": (day + timedelta(minutes=train["depart"])).timestamp(),
+                              "arrives": (day + timedelta(minutes=train["arrive"])).timestamp(),
+                              "to": train["destination"], "branch": train["route"], "toward": train["headsign"],
+                              "delay_min": train["delay_min"], "status": train["status"]})
+        return sorted(found, key=lambda train: train["leaves"])[:count]
     raise ValueError(f"no railroad has both '{station}' and '{home}'")
 
 
