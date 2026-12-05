@@ -93,6 +93,21 @@ python3 scripts/mta.py subway-to --from work --home "New Hyde Park" --order rail
 - An unknown setting or choice is refused with an error, not ignored.
 - `--count N` (default 5), `--json`. Feeds that fail are reported as with `subway`.
 
+### Heading home from the city
+
+For "I'm heading home", "get me home" or "which train can I make", said in the city.
+
+1. Where the rider is: a position your setup gives you for this request, or a place they name. With neither, ask. Never guess a position and never use an old one.
+2. `python3 scripts/mta.py subway-to --from <lat,lon>`. Add a station if they named one. Add `--entered "<station>"` only if you know where they came into the city today. If `home_station` is not in the settings, add `--home "<their home station>"`.
+3. The first way listed is the one to give; the settings have already put them in the rider's order. Do not reorder them or pick another.
+4. Say it in two or three sentences, in this order: the walk and the subway (line, which way it runs, where to board, when it leaves); a change of subway if there is one (where, to which line, when it leaves); where to get off and when they are at the rail station; the rail train it makes (when it leaves, minutes to spare, a change of rail train if there is one, when they are home). Then the next way in one clause, in case they miss the first.
+
+- "a chance" under a way is a rail train that only works if it stays late. Mention it after the ride named, as a chance, with how late it is now. Never give it as the plan.
+- Under 5 minutes to spare at the rail station: say so.
+- The rail station is within walking reach ("no subway needed"): give the walk, then look up the rail train with `lirr` or `mnr`.
+- No train does it: say so and give the walk all the way if one is listed. Do not make a way up.
+- A feed failed: say which lines may be missing.
+
 ### Multi-leg trip planning
 
 Plan trips across LIRR, Metro-North, and Subway connections. Uses `data/locations.json` for saved locations.
