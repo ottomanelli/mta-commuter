@@ -121,6 +121,51 @@ def load_settings(overrides=None, path=None):
     return settings
 
 
+def saved_settings(path=None):
+    """What the settings file holds: only the settings someone changed."""
+    path = SETTINGS_PATH if path is None else path
+    if not Path(path).exists():
+        return {}
+    with open(path) as f:
+        return json.load(f)
+
+
+def change_settings(changes, path=None):
+    """Change settings in the file and return all of them as they then are.
+
+    `changes` is {name: value}; a value of None takes the setting out of the file, back
+    to its default. Nothing is written unless the whole result is one load_settings takes.
+    """
+    path = SETTINGS_PATH if path is None else path
+    saved = saved_settings(path)
+    for name, value in changes.items():
+        if name not in SETTINGS:
+            raise ValueError(f"unknown subway setting: {name}")
+        if value is None:
+            saved.pop(name, None)
+        else:
+            if type(value) is not type(SETTINGS[name]) and not (
+                    isinstance(value, (int, float)) and isinstance(SETTINGS[name], (int, float))
+                    and not isinstance(value, bool) and not isinstance(SETTINGS[name], bool)
+            ) and SETTINGS[name] is not None:
+                raise ValueError(f"{name} must be like {json.dumps(SETTINGS[name])}")
+            saved[name] = value
+    checked = dict(SETTINGS)
+    checked.update(saved)
+    for name, choices in (("station_choice", STATION_CHOICES), ("order", ORDERS)):
+        if checked[name] not in choices:
+            raise ValueError(f"{name} must be one of: {', '.join(choices)}")
+    if checked["max_changes"] not in (0, 1) or checked["rail_max_changes"] not in (0, 1):
+        raise ValueError("max_changes and rail_max_changes must be 0 or 1")
+    if checked["order"] == "rail_train" and not checked["home_station"]:
+        raise ValueError("order 'rail_train' needs home_station")
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    temporary = Path(str(path) + ".tmp")
+    temporary.write_text(json.dumps(saved, indent=2) + "\n")
+    temporary.replace(path)
+    return load_settings(path=path)
+
+
 def pick_station(settings, asked=None, entered=None):
     """Which rail station(s) to head for, and why -> (names, reason).
 
@@ -202,7 +247,8 @@ def ways(trips, lat, lon, stops, rail_name, rail_at, settings, now=None, line_na
     within the longest walk to a subway; then no train is offered and `ways` is empty.
     A train passing several stations in reach of you is boarded at the one nearest you,
     and left at whichever station in reach of the rail station puts you there first.
-    A way: {"station", "changes": 0, "line", "toward", "board", "board_id", "walk_min",
+    A way: {"station", "changes": 0, "line", "toward", "board", "board_id", "board_at"
+    (where that station is: lat, lon), "walk_min",
     "leaves", "off", "off_id", "arrives", "walk_out_min", "at_station", "ride_min"};
     times are unix times, "at_station" is when you are at the rail station itself.
     """
@@ -228,6 +274,7 @@ def ways(trips, lat, lon, stops, rail_name, rail_at, settings, now=None, line_na
             "station": rail_name, "changes": 0, "line": line_names.get(trip["route"]) or trip["route"],
             "toward": subway_live.stop_name(trip["stops"][-1]["stop_id"], stops),
             "board": subway_live.stop_name(board_id, stops), "board_id": board_id,
+            "board_at": [float(stops[board_id]["stop_lat"]), float(stops[board_id]["stop_lon"])],
             "walk_min": round(on_foot), "leaves": leaves,
             "off": subway_live.stop_name(off_id, stops), "off_id": off_id, "arrives": arrives,
             "walk_out_min": round(ends[off_id]), "at_station": at_station,
@@ -299,6 +346,7 @@ def change_ways(trips, lat, lon, stops, rail_name, rail_at, changes, settings, n
                         "line": line_names.get(trip["route"]) or trip["route"],
                         "toward": subway_live.stop_name(trip["stops"][-1]["stop_id"], stops),
                         "board": subway_live.stop_name(board_id, stops), "board_id": board_id,
+                        "board_at": [float(stops[board_id]["stop_lat"]), float(stops[board_id]["stop_lon"])],
                         "walk_min": round(on_foot), "leaves": leaves,
                         "change": {
                             "at": subway_live.stop_name(station, stops), "arrives": stop["time"],

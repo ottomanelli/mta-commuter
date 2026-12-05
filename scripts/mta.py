@@ -361,6 +361,35 @@ def _handle_subway_to(argv):
             print(f"      no train to {settings['home_station']} found after it")
 
 
+def _handle_subway_settings(argv):
+    """Handle: mta.py subway-settings [--set name=value ...] [--unset name ...]"""
+    import subway_way
+
+    parser = argparse.ArgumentParser(
+        prog="mta.py subway-settings",
+        description="The settings of subway-to (data/subway_settings.json): show them, or change some. "
+                    "Always prints JSON: every setting as it is, which are saved, the defaults and the choices."
+    )
+    parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                        help="Set one (the value as JSON: 0.25, true, \"soonest\"; a bare word is taken as text)")
+    parser.add_argument("--unset", action="append", default=[], metavar="NAME", help="Put one back to its default")
+    args = parser.parse_args(argv)
+    changes = {name: None for name in args.unset}
+    for pair in args.set:
+        name, _, value = pair.partition("=")
+        try:
+            changes[name] = json.loads(value)
+        except ValueError:
+            changes[name] = value
+    try:
+        settings = subway_way.change_settings(changes) if changes else subway_way.load_settings()
+    except ValueError as error:
+        print(json.dumps({"error": str(error)}))
+        sys.exit(1)
+    print(json.dumps({"settings": settings, "saved": subway_way.saved_settings(), "defaults": subway_way.SETTINGS,
+                      "choices": {"station_choice": list(subway_way.STATION_CHOICES), "order": list(subway_way.ORDERS)}}))
+
+
 def _handle_trip(argv):
     """Handle: mta.py trip --near-origin X --near-dest Y [options]"""
     from locations import resolve_location
@@ -548,6 +577,7 @@ def main():
         print("  mnr <origin> <dest>      Metro-North schedule lookup")
         print("  subway <station>         Live subway arrivals at a station")
         print("  subway-to --from X       The subway from a position to a rail station")
+        print("  subway-settings          Show or change the settings of subway-to")
         print("  trip --near-origin X     Multi-leg trip planner")
         print("  stations nearby --near X Find nearby stations (all systems)")
         print("  alerts                   Service alerts (all systems)")
@@ -561,6 +591,8 @@ def main():
         _handle_subway(sys.argv[2:])
     elif cmd == "subway-to":
         _handle_subway_to(sys.argv[2:])
+    elif cmd == "subway-settings":
+        _handle_subway_settings(sys.argv[2:])
     elif cmd == "trip":
         _handle_trip(sys.argv[2:])
     elif cmd == "stations":
@@ -572,7 +604,7 @@ def main():
         _handle_alerts(sys.argv[2:])
     else:
         print(f"Unknown command: {cmd}")
-        print("Available: lirr, mnr, subway, subway-to, trip, stations, alerts")
+        print("Available: lirr, mnr, subway, subway-to, subway-settings, trip, stations, alerts")
         sys.exit(1)
 
 

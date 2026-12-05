@@ -91,6 +91,7 @@ python3 scripts/mta.py subway-to --from work --home "New Hyde Park" --order rail
 | `walk_mph`, `walk_detour`, `platform_min` | | Walking speed, how much longer streets are than a straight line, minutes from street to platform |
 
 - An unknown setting or choice is refused with an error, not ignored.
+- `python3 scripts/mta.py subway-settings` prints every setting as JSON (as it is, which are saved, the defaults, the choices). `--set name=value` changes one and `--unset name` puts one back to its default; a change that cannot stand is refused and nothing is written. When the rider asks to change how ways are chosen ("stop offering changes", "I will walk up to a mile"), use this.
 - `--count N` (default 5), `--json`. Feeds that fail are reported as with `subway`.
 
 ### Heading home from the city

@@ -43,6 +43,7 @@ class TestWays:
             ("X", "Mid St", "End St", 0, 6)]
         assert some[0]["leaves"] == NOW + 300
         assert (some[0]["off"], some[0]["walk_out_min"]) == ("Rail St", 1)
+        assert some[0]["board_at"] == [40.745, -73.99]
         assert some[0]["at_station"] == NOW + (11 + 1) * 60      # up from the platform is counted
 
     def test_a_train_you_cannot_walk_to_in_time_is_left_out(self):
@@ -329,6 +330,36 @@ class TestSettings:
     def test_the_example_file_is_the_defaults(self):
         example = Path(subway_way.DATA_DIR) / "subway_settings.json.example"
         assert json.loads(example.read_text()) == SETTINGS
+
+
+class TestChangeSettings:
+    def test_a_change_is_saved_and_only_what_was_changed(self, tmp_path):
+        path = tmp_path / "s.json"
+        settings = subway_way.change_settings({"max_walk_miles": 0.25, "order": "least_walk"}, path=path)
+        assert (settings["max_walk_miles"], settings["order"]) == (0.25, "least_walk")
+        assert json.loads(path.read_text()) == {"max_walk_miles": 0.25, "order": "least_walk"}
+
+    def test_none_puts_a_setting_back_to_its_default(self, tmp_path):
+        path = tmp_path / "s.json"
+        subway_way.change_settings({"max_walk_miles": 0.25}, path=path)
+        assert subway_way.change_settings({"max_walk_miles": None}, path=path)["max_walk_miles"] == 0.5
+        assert json.loads(path.read_text()) == {}
+
+    def test_a_change_that_cannot_stand_writes_nothing(self, tmp_path):
+        path = tmp_path / "s.json"
+        subway_way.change_settings({"max_walk_miles": 0.25}, path=path)
+        for bad in ({"order": "rail_train"}, {"order": "fastest"}, {"max_changes": 3}, {"walk_speed": 4},
+                    {"max_walk_miles": "far"}, {"rail_late_chances": "yes"}):
+            with pytest.raises(ValueError):
+                subway_way.change_settings(bad, path=path)
+        assert json.loads(path.read_text()) == {"max_walk_miles": 0.25}
+
+    def test_the_order_by_rail_train_goes_in_with_its_home_station(self, tmp_path):
+        settings = subway_way.change_settings({"order": "rail_train", "home_station": "Home"}, path=tmp_path / "s.json")
+        assert settings["order"] == "rail_train"
+
+    def test_a_whole_number_will_do_for_a_setting_in_miles(self, tmp_path):
+        assert subway_way.change_settings({"max_walk_miles": 1}, path=tmp_path / "s.json")["max_walk_miles"] == 1
 
 
 class TestToStation:
