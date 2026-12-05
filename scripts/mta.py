@@ -240,17 +240,18 @@ def _rail_station(name):
     return None
 
 
-def _rail_trains(station, home, after, count=12):
-    """Rail trains from `station` to `home` leaving after a unix time, soonest first.
+def _rail_trains(station, home, after, max_changes=0, change_min=5, chances=False, count=12):
+    """Rail rides from `station` to `home` leaving after a unix time, soonest first.
 
-    The timetable with live delays, from the railroad that has both stations. A train
-    after midnight belongs to the day before in the timetable (its 12:40 AM is written
-    24:40), so the day before is looked at as well as the day itself.
+    One train, or with `max_changes` 1 two trains with a change between them (see
+    rail_home). The timetable with live times, from the railroad that has both stations.
+    A train after midnight may belong to the day before in the timetable (its 12:40 AM
+    written 24:40), so the day before is looked at as well as the day itself.
     """
     from datetime import timedelta
+    import rail_home
     from gtfs import MTA_TZ
-    start = datetime.fromtimestamp(after, tz=MTA_TZ)
-    midnight = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    midnight = datetime.fromtimestamp(after, tz=MTA_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
     for key in ("lirr", "mnr"):
         system = _get_system(key)
         system.ensure_cache()
@@ -258,17 +259,17 @@ def _rail_trains(station, home, after, count=12):
         origin, dest = fuzzy_match_station(station, stops), fuzzy_match_station(home, stops)
         if not origin or not dest:
             continue
-        realtime, found = system.fetch_realtime(), []
+        realtime, trains = system.fetch_realtime(), {}
         for days_back in (1, 0):
-            day = midnight - timedelta(days=days_back)
-            minutes = days_back * 24 * 60 + start.hour * 60 + start.minute
-            for train in system.find_trains(origin[0][0], dest[0][0], day.strftime("%Y-%m-%d"),
-                                            f"{minutes // 60}:{minutes % 60:02d}", count, realtime):
-                found.append({"leaves": (day + timedelta(minutes=train["depart"])).timestamp(),
-                              "arrives": (day + timedelta(minutes=train["arrive"])).timestamp(),
-                              "to": train["destination"], "branch": train["route"], "toward": train["headsign"],
-                              "delay_min": train["delay_min"], "status": train["status"]})
-        return sorted(found, key=lambda train: train["leaves"])[:count]
+            for trip_id, train in rail_home.timetable(system, midnight - timedelta(days=days_back), realtime).items():
+                trains[(days_back, trip_id)] = train
+        found = rail_home.rides(trains, origin[0][0], dest[0][0], after, max_changes=max_changes,
+                                change_min=change_min, count=count, chances=chances)
+        for ride in found:
+            ride["to"] = stops[dest[0][0]]["stop_name"]
+            if ride["changes"]:
+                ride["change"]["at"] = stops[ride["change"]["at"]]["stop_name"]
+        return found
     raise ValueError(f"no railroad has both '{station}' and '{home}'")
 
 
@@ -294,6 +295,8 @@ def _handle_subway_to(argv):
     parser.add_argument("--order", choices=subway_way.ORDERS, help="Which way comes first")
     parser.add_argument("--max-changes", type=int, dest="max_changes", choices=(0, 1),
                         help="The most changes of train in one way")
+    parser.add_argument("--rail-changes", type=int, dest="rail_max_changes", choices=(0, 1),
+                        help="The most changes of rail train on the ride home")
     parser.add_argument("--home", dest="home_station",
                         help="The rail station you ride home to: each way then names the train it makes")
     parser.add_argument("--within", type=int, dest="within_min", help="Only trains leaving within this many minutes")
@@ -302,7 +305,7 @@ def _handle_subway_to(argv):
     args = parser.parse_args(argv)
 
     overrides = {name: getattr(args, name) for name in
-                 ("station_choice", "preferred_station", "max_walk_miles", "max_walk_out_miles", "order", "within_min", "home_station", "max_changes")}
+                 ("station_choice", "preferred_station", "max_walk_miles", "max_walk_out_miles", "order", "within_min", "home_station", "max_changes", "rail_max_changes")}
     try:
         lat, lon, _ = resolve_location(args.origin)
         found = subway_way.to_station(lat, lon, _get_system("subway"), _rail_station, asked=args.station,
@@ -339,9 +342,22 @@ def _handle_subway_to(argv):
               f"walk {way['walk_out_min']} min, at {way['station']} {clock(way['at_station'])}")
         if way.get("rail"):
             train = way["rail"]
-            print(f"      makes the {clock(train['leaves'])} to {train['to']}, {train['spare_min']} min to spare, "
-                  f"there {clock(train['arrives'])}")
-        elif "rail" in way:
+            swap = train.get("change")
+            via = "" if not swap else (f", change at {swap['at']} {clock(swap['arrives'])} "
+                                       f"to the {clock(swap['leaves'])}")
+            where = train["to"] if not swap else f"toward {train['toward']}"
+            late = round((train.get("expected", train["leaves"]) - train["leaves"]) / 60)
+            print(f"      makes the {clock(train['leaves'])} {where if swap else 'to ' + where}"
+                  f"{f' (now {late} min late)' if late > 0 else ''}, "
+                  f"{train['spare_min']} min to spare{via}, at {train['to']} {clock(train['arrives'])}")
+        if way.get("rail_chance"):
+            train = way["rail_chance"]
+            swap = train.get("change")
+            which = f"the {clock(swap['leaves'])} from {swap['at']}" if "change_if_late" in train else "it"
+            via = "" if not swap else f", change at {swap['at']}"
+            print(f"      a chance: the {clock(train['leaves'])}{via}, at {train['to']} {clock(train['arrives'])}, "
+                  f"only if {which} stays late (now {train['late_min']} min late)")
+        if "rail" in way and not way["rail"]:
             print(f"      no train to {settings['home_station']} found after it")
 
 

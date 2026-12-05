@@ -19,5 +19,9 @@
   "change_for_earlier_rail": true,
   "change_if_no_single_train": true,
   "change_spare_min": 2,
+  "rail_max_changes": 1,
+  "rail_change_saves_min": 10,
+  "rail_late_chances": true,
+  "rail_change_min": 5,
   "rail_spare_min": 2
 }

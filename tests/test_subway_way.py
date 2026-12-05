@@ -156,7 +156,7 @@ class TestChangeWays:
 class TestOfferedChanges:
     def way(self, walk, out, train=None, changes=0):
         return {"walk_min": walk, "walk_out_min": out, "changes": changes,
-                "rail": train and {"leaves": NOW + train * 60}}
+                "rail": train and {"leaves": NOW + train * 60, "arrives": NOW + (train + 30) * 60}}
 
     def offered(self, single, changed, **settings):
         return [way["why"] for way in subway_way.offered_changes(single, changed, {**SETTINGS, **settings})]
@@ -176,13 +176,66 @@ class TestOfferedChanges:
 
     def test_a_change_that_makes_an_earlier_rail_train_is_offered(self):
         single, changed = [self.way(1, 9, train=40)], [self.way(1, 4, train=20, changes=1)]
-        assert self.offered(single, changed) == ["makes an earlier train"]
+        assert self.offered(single, changed) == ["home sooner"]
         assert self.offered(single, changed, change_for_earlier_rail=False) == []
         assert self.offered(single, [self.way(1, 4, train=40, changes=1)]) == []        # the same train
 
 
 class TestRailTrain:
-    TRAINS = {"Rail Terminal": [{"leaves": NOW + 20 * 60, "to": "Home"}, {"leaves": NOW + 50 * 60, "to": "Home"}]}
+    TRAINS = {"Rail Terminal": [{"leaves": NOW + 20 * 60, "arrives": NOW + 50 * 60, "to": "Home"},
+                                {"leaves": NOW + 50 * 60, "arrives": NOW + 80 * 60, "to": "Home"}]}
+
+    def test_of_the_rides_that_can_be_made_the_one_home_first_is_named(self):
+        trains = {"Rail Terminal": [
+            {"leaves": NOW + 20 * 60, "arrives": NOW + 70 * 60, "changes": 0},      # straight there, but slow
+            {"leaves": NOW + 25 * 60, "arrives": NOW + 55 * 60, "changes": 1}]}     # a change, home sooner
+        (way,) = subway_way.with_rail_trains([self.way(12, 0)], trains, {**SETTINGS})
+        assert (way["rail"]["changes"], way["rail"]["arrives"]) == (1, NOW + 55 * 60)
+
+    def test_a_change_that_saves_too_little_loses_to_the_straight_train(self):
+        trains = {"Rail Terminal": [
+            {"leaves": NOW + 20 * 60, "arrives": NOW + 60 * 60, "changes": 0},
+            {"leaves": NOW + 25 * 60, "arrives": NOW + 55 * 60, "changes": 1}]}     # five minutes sooner
+        (way,) = subway_way.with_rail_trains([self.way(12, 0)], trains, {**SETTINGS})
+        assert way["rail"]["changes"] == 0
+        (way,) = subway_way.with_rail_trains([self.way(12, 0)], trains, {**SETTINGS, "rail_change_saves_min": 5})
+        assert way["rail"]["changes"] == 1
+
+    LATE = {"Rail Terminal": [
+        {"leaves": NOW + 10 * 60, "expected": NOW + 16 * 60, "arrives": NOW + 45 * 60, "changes": 0},   # 6 late
+        {"leaves": NOW + 40 * 60, "expected": NOW + 40 * 60, "arrives": NOW + 70 * 60, "changes": 0}]}
+
+    def test_a_train_past_its_time_but_listed_late_is_a_chance_not_the_ride(self):
+        (way,) = subway_way.with_rail_trains([self.way(12, 0)], self.LATE, {**SETTINGS})
+        assert way["rail"]["leaves"] == NOW + 40 * 60
+        assert (way["rail_chance"]["leaves"], way["rail_chance"]["late_min"]) == (NOW + 10 * 60, 6)
+
+    def test_with_chances_off_it_is_not_mentioned(self):
+        (way,) = subway_way.with_rail_trains([self.way(12, 0)], self.LATE, {**SETTINGS, "rail_late_chances": False})
+        assert way["rail"]["leaves"] == NOW + 40 * 60 and "rail_chance" not in way
+
+    def test_a_late_train_you_cannot_reach_even_late_is_no_chance(self):
+        (way,) = subway_way.with_rail_trains([self.way(15, 0)], self.LATE, {**SETTINGS})
+        assert way["rail_chance"] is None
+
+    def test_the_order_never_goes_by_a_chance(self):
+        with_chance, sure = self.way(12, 9), self.way(12, 0)
+        settings = {**SETTINGS, "order": "rail_train", "home_station": "Home"}
+        found = subway_way.in_order(subway_way.with_rail_trains([with_chance, sure], self.LATE, settings), settings)
+        assert [w["walk_min"] for w in found] == [0, 9]
+
+    def test_a_change_that_needs_a_late_train_is_a_chance(self):
+        trains = {"Rail Terminal": [
+            {"leaves": NOW + 20 * 60, "expected": NOW + 20 * 60, "arrives": NOW + 50 * 60, "changes": 1,
+             "change_if_late": 4},
+            {"leaves": NOW + 20 * 60, "expected": NOW + 20 * 60, "arrives": NOW + 70 * 60, "changes": 0}]}
+        (way,) = subway_way.with_rail_trains([self.way(12, 0)], trains, {**SETTINGS})
+        assert (way["rail"]["changes"], way["rail_chance"]["changes"], way["rail_chance"]["late_min"]) == (0, 1, 4)
+
+    def test_with_no_straight_train_a_change_is_named(self):
+        trains = {"Rail Terminal": [{"leaves": NOW + 25 * 60, "arrives": NOW + 55 * 60, "changes": 1}]}
+        (way,) = subway_way.with_rail_trains([self.way(12, 0)], trains, {**SETTINGS})
+        assert way["rail"]["changes"] == 1
 
     def way(self, at_min, walk, out=1):
         return {"station": "Rail Terminal", "at_station": NOW + at_min * 60, "walk_min": walk, "walk_out_min": out}
@@ -300,9 +353,10 @@ class TestToStation:
 
     def test_with_a_home_station_the_rail_trains_are_asked_once_per_station(self, monkeypatch, tmp_path):
         asked = []
-        def rail_trains(station, home, after):
+        def rail_trains(station, home, after, max_changes, change_min, chances):
             asked.append((station, home, after))
-            return [{"leaves": NOW + 30 * 60, "to": home}]
+            assert (max_changes, change_min, chances) == (1, 5, True)
+            return [{"leaves": NOW + 30 * 60, "arrives": NOW + 60 * 60, "to": home}]
         answer = self.run(monkeypatch, tmp_path, asked="Rail Terminal", rail_trains=rail_trains,
                           overrides={"home_station": "Home", "order": "rail_train"})
         assert asked == [("Rail Terminal", "Home", NOW + 12 * 60)]
@@ -317,6 +371,10 @@ class TestToStation:
         monkeypatch.setattr(self.Subway, "load_transfers", none)
         answer = self.run(monkeypatch, tmp_path, asked="Rail Terminal", overrides={"max_changes": 0})
         assert [way["changes"] for way in answer["ways"]] == [0]
+
+    def test_two_changes_of_rail_train_are_refused(self, tmp_path):
+        with pytest.raises(ValueError, match="rail_max_changes"):
+            load_settings({"rail_max_changes": 2}, path=tmp_path / "none.json")
 
     def test_two_changes_are_refused(self, tmp_path):
         with pytest.raises(ValueError, match="max_changes"):

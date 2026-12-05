@@ -52,8 +52,8 @@ SETTINGS = {
     "within_min": 30,
     # "soonest": by when you are at the rail station. "least_walk": the least walking first
     # (both walks counted; see same_walk_min).
-    # "rail_train": by the rail train home each way makes, the earliest first; among the
-    # ways that make the same train, the least walking first. Needs home_station.
+    # "rail_train": by the rail ride home each way makes, the one home first first; among
+    # the ways that make the same ride, the least walking first. Needs home_station.
     "order": "soonest",
     # Where the rail train is taken to. With it set, each way names the train it makes.
     "home_station": None,
@@ -73,6 +73,18 @@ SETTINGS = {
     # Minutes added to the least time the timetable gives for a change. The timetable
     # gives none at all for some stations, and a change in no time is not one to count on.
     "change_spare_min": 2,
+    # The most changes of rail train on the ride home: 0 (a train straight to the home
+    # station only) or 1 (a change at any station both trains stop at, Jamaica say).
+    "rail_max_changes": 1,
+    # A ride home with a change is named in place of a straight train only when it is
+    # home at least this many minutes sooner.
+    "rail_change_saves_min": 10,
+    # A rail train listed late may make the time up, so rides are planned on timetable
+    # times. True: a ride that only works if a train stays late is still mentioned, as a
+    # chance beside the ride planned on, when it would be home sooner. False: never.
+    "rail_late_chances": True,
+    # Minutes a change of rail train needs.
+    "rail_change_min": 5,
     # Minutes needed at the rail station before a train can be made.
     "rail_spare_min": 2,
 }
@@ -102,6 +114,8 @@ def load_settings(overrides=None, path=None):
         raise ValueError(f"order must be one of: {', '.join(ORDERS)}")
     if settings["max_changes"] not in (0, 1):
         raise ValueError("max_changes must be 0 or 1: a way with two changes is not built")
+    if settings["rail_max_changes"] not in (0, 1):
+        raise ValueError("rail_max_changes must be 0 or 1: a ride home with two changes is not built")
     if settings["order"] == "rail_train" and not settings["home_station"]:
         raise ValueError("order 'rail_train' needs home_station: which train a way makes depends on where it goes")
     return settings
@@ -315,27 +329,49 @@ def offered_changes(single, changed, settings):
         return [{**way, "why": "no single train does it"} for way in changed]
     offered = []
     least = min(total_walk(way) for way in single)
-    earliest = min((way["rail"]["leaves"] for way in single if way.get("rail")), default=float("inf"))
+    earliest = min((way["rail"]["arrives"] for way in single if way.get("rail")), default=float("inf"))
     limit = settings["change_if_walk_over_min"]
     for way in changed:
-        if settings["change_for_earlier_rail"] and way.get("rail") and way["rail"]["leaves"] < earliest:
-            offered.append({**way, "why": "makes an earlier train"})
+        if settings["change_for_earlier_rail"] and way.get("rail") and way["rail"]["arrives"] < earliest:
+            offered.append({**way, "why": "home sooner"})
         elif limit is not None and least > limit and total_walk(way) + settings["same_walk_min"] < least:
             offered.append({**way, "why": "less walking"})
     return offered
 
 
 def with_rail_trains(found, trains, settings):
-    """Give each way the rail train it makes: the first leaving once you are at the station.
+    """Give each way the rail ride it makes, of those leaving once you are at the station:
+    the straight train that is home first, or a ride with a change when that is home
+    sooner by rail_change_saves_min or more, or when there is no straight train.
 
-    `trains` is {rail station: [{"leaves": unix time, ...}, ...]}, soonest first. A way
-    gets "rail": that train with "spare_min", the minutes at the station before it
-    leaves; or None when none of the trains looked up can be made.
+    `trains` is {rail station: [{"leaves", "arrives", "changes", ...}, ...]}, unix times.
+    A way gets "rail": that ride with "spare_min", the minutes at the station before it
+    leaves; or None when none of the rides looked up can be made. With rail_late_chances
+    it also gets "rail_chance": a ride home sooner that only works if a train stays as
+    late as it is listed ("late_min"), or None. The order never goes by a chance.
     """
     for way in found:
         ready = way["at_station"] + settings["rail_spare_min"] * 60
-        made = next((train for train in trains.get(way["station"], []) if train["leaves"] >= ready), None)
-        way["rail"] = made and {**made, "spare_min": int((made["leaves"] - way["at_station"]) // 60)}
+        rides = trains.get(way["station"], [])
+        makes = [train for train in rides if train["leaves"] >= ready and "change_if_late" not in train]
+        home = lambda train: train["arrives"]
+        straight = min((train for train in makes if not train.get("changes")), key=home, default=None)
+        changing = min((train for train in makes if train.get("changes")), key=home, default=None)
+        made = straight
+        if changing and (straight is None or
+                         changing["arrives"] <= straight["arrives"] - settings["rail_change_saves_min"] * 60):
+            made = changing
+        spare = lambda train: int((train["leaves"] - way["at_station"]) // 60)
+        way["rail"] = made and {**made, "spare_min": spare(made)}
+        if not settings["rail_late_chances"]:
+            continue
+        # A ride that needs a train to stay late: the one boarded here, or the one changed to.
+        chances = [train for train in rides if train not in makes and train.get("expected", train["leaves"]) >= ready
+                   and (made is None or train["arrives"] < made["arrives"])]
+        chance = min(chances, key=home, default=None)
+        way["rail_chance"] = chance and {
+            **chance, "spare_min": spare(chance),
+            "late_min": chance.get("change_if_late", round((chance.get("expected", chance["leaves"]) - chance["leaves"]) / 60))}
     return found
 
 
@@ -363,11 +399,11 @@ def in_order(found, settings):
     if settings["order"] == "least_walk":
         return by_kind_of_walk(found, settings)
     if settings["order"] == "rail_train":
-        # By the train made; a way that makes none comes after every way that makes one.
-        trains = {}
+        # By when the ride made is home; a way that makes none comes after every way that makes one.
+        homes = {}
         for way in found:
-            trains.setdefault(way["rail"]["leaves"] if way.get("rail") else float("inf"), []).append(way)
-        return [way for leaves in sorted(trains) for way in by_kind_of_walk(trains[leaves], settings)]
+            homes.setdefault(way["rail"]["arrives"] if way.get("rail") else float("inf"), []).append(way)
+        return [way for home in sorted(homes) for way in by_kind_of_walk(homes[home], settings)]
     return sorted(found, key=lambda way: way["at_station"])
 
 
@@ -376,8 +412,8 @@ def to_station(lat, lon, subway, rail, asked=None, entered=None, overrides=None,
     """The subway from (lat, lon) to the rail station the settings choose.
 
     `rail` finds a rail station by name -> (its full name, lat, lon), or None.
-    `rail_trains(station, home, after)` lists the rail trains from a station to the home
-    station leaving after a unix time, soonest first; it is asked when home_station is set.
+    `rail_trains(station, home, after, max_changes, change_min, chances)` lists the rail rides from a
+    station to the home station leaving after a unix time; it is asked when home_station is set.
     Returns {"stations", "reason", "ways", "on_foot": {station: minutes to walk all the
     way}, "near": [stations within the longest walk, no train needed], "settings", "problems"}.
     """
@@ -412,7 +448,9 @@ def to_station(lat, lon, subway, rail, asked=None, entered=None, overrides=None,
         firsts = {}
         for way in single + changed:
             firsts[way["station"]] = min(firsts.get(way["station"], way["at_station"]), way["at_station"])
-        with_rail_trains(single + changed, {name: rail_trains(name, settings["home_station"], first)
+        with_rail_trains(single + changed, {name: rail_trains(name, settings["home_station"], first,
+                                                              settings["rail_max_changes"], settings["rail_change_min"],
+                                                              settings["rail_late_chances"])
                                             for name, first in firsts.items()}, settings)
     found = list(single)
     for name in places:

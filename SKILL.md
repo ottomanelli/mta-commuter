@@ -74,8 +74,12 @@ python3 scripts/mta.py subway-to --from work --home "New Hyde Park" --order rail
 | `city_stations` | | The stations `soonest` chooses among |
 | `max_walk_miles` | `--max-walk` | The longest walk to a subway station, straight line |
 | `max_walk_out_miles` | `--max-walk-out` | The longest walk from the subway to the rail station, straight line |
-| `order` | `--order` | `soonest` at the rail station first; `least_walk`; or `rail_train`: the earliest rail train home first, and among the ways that make the same train the least walking (both walks counted). `rail_train` needs `home_station` |
-| `home_station` | `--home` | The rail station ridden home to. With it, each way names the rail train it makes, the minutes to spare at the station and when it gets there |
+| `order` | `--order` | `soonest` at the rail station first; `least_walk`; or `rail_train`: the way whose rail ride is home first, and among the ways that make the same ride the least walking (both walks counted). `rail_train` needs `home_station` |
+| `home_station` | `--home` | The rail station ridden home to. With it, each way names the rail ride it makes, the minutes to spare at the station and when it is home |
+| `rail_max_changes` | `--rail-changes` | `1`: the ride home may change rail trains once, at any station both trains stop at (Jamaica, say), found from the timetable. `0`: a train straight to the home station only |
+| `rail_change_saves_min` | | A ride home with a change is named in place of a straight train only when it is home at least this many minutes sooner |
+| `rail_late_chances` | | A rail train listed late may make the time up, so rides are planned on timetable times. `true`: a ride home sooner that only works if a train stays late is still mentioned, as "a chance", beside the ride planned on. `false`: never mentioned |
+| `rail_change_min` | | Minutes a change of rail train needs |
 | `max_changes` | `--max-changes` | `1`: ways with one change may be offered, by the three rules below. `0`: one train only |
 | `change_if_walk_over_min` | | Offer a change when every single train needs more walking than this many minutes (both walks counted) and the change needs less, by more than `same_walk_min`. `null`: never for this |
 | `change_for_earlier_rail` | | Offer a change when it makes an earlier rail train than any single train. Needs `home_station` |
